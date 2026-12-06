@@ -582,6 +582,11 @@
       min-height: 20px;
     }
 
+    .result-image-panel { padding:12px; border:1px solid #554477; border-radius:12px; background:#241338; }
+    .result-image-panel summary { cursor:pointer; color:#ffe88a; }
+    .result-image-panel p { margin:8px 0; font-size:.85rem; }
+    .result-image-panel a { display:inline-flex; align-items:center; min-height:44px; padding:7px 12px; margin:4px; border-radius:8px; background:#3a2854; color:#fff; }
+    .result-image-panel a[hidden] { display:none; }
     .result-btn-group {
       display: flex;
       flex-direction: column;
@@ -892,6 +897,12 @@
           <button class="btn btn-secondary common-x-share" id="btn-share-result" data-i18n="shareX">Xでシェア</button><a data-i18n="ranking" class="common-ranking-link" href="https://chameleonjp-lab.github.io/chameleonjp_lab/ranking.html?game=maron_hikou">ランキング</a>
           <button class="btn btn-secondary" id="btn-home" data-i18n="home">🏠 ホームへ</button>
         </div>
+        <details id="result-image-panel" class="result-image-panel" hidden>
+          <summary id="result-image-summary"></summary>
+          <p id="result-image-status" role="status"></p>
+          <a id="result-image-save" download="maron-hikou-result.png" hidden></a>
+          <a id="result-image-compose" target="_blank" rel="noopener noreferrer"></a>
+        </details>
         <a data-i18n="otherGames" class="btn btn-outline" href="https://chameleonjp-lab.github.io/chameleonjp_lab/" target="_blank" rel="noopener noreferrer">
           🧪 実験場へ
         </a>
@@ -1497,6 +1508,7 @@ button.common-x-share { background:#000 !important; color:#fff !important; borde
         const el = document.getElementById('screen-' + s);
         if (el) el.classList.toggle('active', s === name);
       });
+      if(name==='result')prepareMaronImage();else {if(resultImage)clearMaronImage();if(name==='home')clearMaronFlightFrame();}
     }
 
     // ===== [C] 入力処理(タッチ抑止・スクロール禁止) =====
@@ -1671,6 +1683,7 @@ button.common-x-share { background:#000 !important; color:#fff !important; borde
      * ゲームステートをリセットして新しいプレイを開始する準備
      */
     function resetGameState(seed) {
+      clearMaronFlightFrame();
       const runSeed = seed == null ? (AUDIT_MODE ? AUDIT_SEED : null) : String(seed);
       initializeGameRng(runSeed);
       gameState = {
@@ -2478,10 +2491,12 @@ button.common-x-share { background:#000 !important; color:#fff !important; borde
       drawEnemies(ctx);
       drawPlayerBullets(ctx);
       drawEnemyBullets(ctx);
-      drawPlayer(ctx);
+      const craftVisible = drawPlayer(ctx);
       drawEffects(ctx);
       drawBossHpBar(ctx);      // §21: ボス HP バーを画面上部に
       drawFloatTexts(ctx);     // §18: レベルアップ表示は最前面に
+      trackMaronFlightFrame(ctx.canvas,craftVisible);
+    
     }
 
     /**
@@ -3076,6 +3091,7 @@ button.common-x-share { background:#000 !important; color:#fff !important; borde
       ctx.fill();
 
       ctx.restore();
+      return true;
     }
 
     function drawEffects(ctx) {
@@ -3479,6 +3495,7 @@ button.common-x-share { background:#000 !important; color:#fff !important; borde
         animFrameId = null;
       }
       gameState.isCleared = cleared;
+      finalizeMaronFlightFrame();
       showResultScreen();
     }
 
@@ -3564,7 +3581,213 @@ button.common-x-share { background:#000 !important; color:#fff !important; borde
      * 結果シェア文 (§29)
      */
     function getResultShareText() {
-      return t('gameTitle')+'\n'+t('shareResult',{progress:progressToLabel(gameState.isCleared?31:gameState.wave),score:formatScore(gameState.score),level:gameState.level})+'\n#マロン飛行 #ゲーム制作\n'+GAME_URL;
+      return [t('gameTitle'),t(gameState.isCleared?'clearTitle':gameState.isRetired?'retiredTitle':'gameOver'),
+        t('shareResult',{progress:progressToLabel(gameState.isCleared?31:gameState.wave),
+          score:formatScore(gameState.score),level:gameState.level}),
+        '#マロン飛行 #ゲーム制作', GAME_URL].join('\n');
+    }
+
+    const shotCopy = {
+      ja:['画像を保存','Xの投稿画面を開く','結果画像を作成中…','保存した画像をXで添付できます。','画像を作成できませんでした。本文は共有できます。'],
+      en:['Save image','Open X composer','Preparing result image…','Attach the saved image in X.','Could not make the image. You can still share text.'],
+      es:['Guardar imagen','Abrir editor de X','Preparando la imagen…','Adjunta la imagen guardada en X.','No se pudo crear la imagen. Puedes compartir el texto.'],
+      'pt-BR':['Salvar imagem','Abrir editor do X','Preparando a imagem…','Anexe a imagem salva no X.','Não foi possível criar a imagem. Você pode compartilhar o texto.'],
+      'zh-Hans':['保存图片','打开 X 发帖页','正在制作结果图片…','请在 X 中附上已保存的图片。','无法生成图片，仍可分享文字。'],
+      fr:['Enregistrer l’image','Ouvrir le composeur X','Préparation de l’image…','Joignez l’image enregistrée dans X.','Image indisponible. Vous pouvez partager le texte.'],
+      de:['Bild speichern','X-Editor öffnen','Ergebnisbild wird erstellt…','Hänge das gespeicherte Bild in X an.','Bild nicht verfügbar. Du kannst den Text teilen.'],
+      ko:['이미지 저장','X 작성 화면 열기','결과 이미지 준비 중…','X에서 저장한 이미지를 첨부하세요.','이미지를 만들지 못했습니다. 글은 공유할 수 있습니다.'],
+      ru:['Сохранить изображение','Открыть редактор X','Подготовка изображения…','Прикрепите сохранённое изображение в X.','Изображение недоступно. Можно поделиться текстом.'],
+      it:['Salva immagine','Apri la bozza su X','Preparazione dell’immagine…','Allega l’immagine salvata in X.','Immagine non disponibile. Puoi condividere il testo.'],
+      'zh-Hant':['儲存圖片','開啟 X 發文頁','正在製作結果圖片…','請在 X 中附上已儲存的圖片。','無法產生圖片，仍可分享文字。'],
+      id:['Simpan gambar','Buka editor X','Menyiapkan gambar hasil…','Lampirkan gambar yang disimpan di X.','Gambar tidak tersedia. Teks masih bisa dibagikan.'],
+      tr:['Görseli kaydet','X düzenleyicisini aç','Sonuç görseli hazırlanıyor…','Kaydedilen görseli X’e ekle.','Görsel yok. Metni paylaşabilirsin.'],
+      vi:['Lưu ảnh','Mở trình soạn X','Đang tạo ảnh kết quả…','Đính kèm ảnh đã lưu trong X.','Không tạo được ảnh. Bạn vẫn có thể chia sẻ văn bản.'],
+      th:['บันทึกรูป','เปิดหน้าสร้างโพสต์ X','กำลังเตรียมรูปผลลัพธ์…','แนบรูปที่บันทึกใน X','สร้างรูปไม่ได้ แต่ยังแชร์ข้อความได้'],
+    };
+    // Keep only one small, real gameplay crop for blink/resize at finish.
+    // No redrawing the aircraft, no game-state or persistent storage changes.
+    let maronVisibleFrame=null,maronFlightCrop=null,maronLastSample=-Infinity;
+    function clearMaronFlightFrame(){
+      maronVisibleFrame=null;maronFlightCrop=null;maronLastSample=-Infinity;
+    }
+    function trackMaronFlightFrame(canvas,craftVisible){
+      maronVisibleFrame=null;
+      if(!craftVisible||gameState.finalized||!$('screen-game').classList.contains('active'))return;
+      const scale=canvasDpr*canvasScale;
+      if(!Number.isFinite(scale)||scale<=0||!canvas.width||!canvas.height)return;
+      // Whole airframe, with a small amount of surrounding live scene.
+      const w=Math.min(canvas.width,Math.round(126*scale)),h=Math.min(canvas.height,Math.round(81*scale));
+      if(w<1||h<1)return;
+      const x=Math.round(Math.max(0,Math.min(canvas.width-w,player.x*scale-w/2)));
+      const y=Math.round(Math.max(0,Math.min(canvas.height-h,player.y*scale-h/2+3*scale)));
+      maronVisibleFrame={canvas,x,y,w,h};
+      if(gameTime-maronLastSample>=.25){
+        captureMaronFlightFrame(maronVisibleFrame);
+        maronLastSample=gameTime;
+      }
+    }
+    function finalizeMaronFlightFrame(){
+      if(maronVisibleFrame)captureMaronFlightFrame(maronVisibleFrame);
+      maronVisibleFrame=null;
+    }
+    function captureMaronFlightFrame({canvas,x,y,w,h}){
+      try{
+        const crop=maronFlightCrop||document.createElement('canvas');
+        const factor=Math.min(1,480/w,320/h),cw=Math.max(1,Math.round(w*factor)),ch=Math.max(1,Math.round(h*factor));
+        if(crop.width!==cw)crop.width=cw;
+        if(crop.height!==ch)crop.height=ch;
+        const ctx=crop.getContext('2d');
+        if(!ctx)return;
+        ctx.globalCompositeOperation='copy';
+        ctx.drawImage(canvas,x,y,w,h,0,0,cw,ch);
+        maronFlightCrop=crop;
+      }catch{/* Share the exact result text even when a scene crop is unavailable. */}
+    }
+    function drawMaronResult(data) {
+      const image=document.createElement('canvas'),ctx=image.getContext('2d');
+      if(!ctx)throw new Error('Canvas unavailable');
+      const width=960,pad=60,total=width-pad*2,center=width/2;
+      const language=window.gameI18n.language;
+      const word=typeof Intl.Segmenter==='function'?new Intl.Segmenter(language,{granularity:'word'}):null;
+      const chars=typeof Intl.Segmenter==='function'?new Intl.Segmenter(language,{granularity:'grapheme'}):null;
+      const segment=(s,it)=>it?[...it.segment(s)].map(x=>x.segment):Array.from(s);
+      const textItems=[],panels=[];
+      const font=(size,bold)=>`${bold} ${size}px -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Noto Sans CJK JP", system-ui, sans-serif`;
+      const gold='#ffd070',muted='#c4bfd6',white='#f0f0f0';
+      function add(value,{x=center,y,size=30,bold=800,limit=total,color=white}){
+        if(!value)return y;
+        ctx.font=font(size,bold);
+        let buffer='';
+        function flush(){
+          if(buffer.trim()){textItems.push({value:buffer.trim(),x,y,size,bold,color});y+=Math.ceil(size*1.26);}
+          buffer='';
+        }
+        for(const token of word?segment(String(value),word):String(value).split(/(\s+)/)){
+          if(buffer&&ctx.measureText(buffer+token).width>limit)flush();
+          if(ctx.measureText(token).width<=limit)buffer+=buffer?token:token.trimStart();
+          else for(const ch of segment(token,chars)){
+            if(buffer&&ctx.measureText(buffer+ch).width>limit)flush();
+            buffer+=ch;
+          }
+        }
+        flush();return y;
+      }
+      let y=add(data.game,{y:51,size:53,color:'#ffe88a',bold:900});
+      const artTop=y+16,artHeight=data.flightCrop?282:0;
+      y=add(data.outcome,{y:artTop+artHeight+28,size:50,color:'#ffe88a',bold:900});
+      const resultTop=y+20;
+      y=add(data.reachedLabel,{y:resultTop+25,size:28,color:muted,bold:650});
+      y=add(data.reached,{y:y+4,size:58,bold:900,limit:total-70});
+      panels.push({x:pad,y:resultTop,w:total,h:y-resultTop+24,fill:'#342753',stroke:'#554477'});
+      y+=49;
+      ctx.font=font(100,900);
+      let scoreSize=100;
+      while(scoreSize>42&&ctx.measureText(data.score).width>total-52)ctx.font=font(--scoreSize,900);
+      y=add(data.score,{y,size:scoreSize,bold:900,color:gold,limit:total-52});
+      if(data.best){
+        const top=y+9;
+        y=add(data.best,{y:top+15,size:32,color:'#a7f1c1',limit:total-134});
+        panels.push({x:pad+45,y:top,w:total-90,h:y-top+14,fill:'#21384a',stroke:'#416a67'});
+        y+=22;
+      }
+      const panelTop=y+23,gap=12,tile=(total-2*gap)/3;
+      y=panelTop+17;
+      for(let row=0;row<Math.ceil(data.stats.length/3);row++){
+        const cells=data.stats.slice(row*3,row*3+3),top=y;
+        let lowest=top;
+        for(let k=0;k<cells.length;k++){
+          const x=pad+k*(tile+gap)+tile/2;
+          const labelY=add(cells[k][0],{x,y:top+19,size:28,bold:650,color:muted,limit:tile-34});
+          lowest=Math.max(labelY,lowest);
+        }
+        let end=lowest;
+        for(let k=0;k<cells.length;k++){
+          const x=pad+k*(tile+gap)+tile/2;
+          end=Math.max(end,add(cells[k][1],{x,y:lowest+5,size:43,bold:900,limit:tile-34}));
+        }
+        for(let k=0;k<cells.length;k++)panels.push({x:pad+k*(tile+gap),y:top,w:tile,h:end-top+15,fill:'#402e5e'});
+        y=end+27;
+      }
+      if(data.exclusion)y=add(data.exclusion,{y:y+12,size:25,bold:650,color:muted,limit:total-25});
+      image.width=width;image.height=y+53;
+      const bg=ctx.createLinearGradient(0,0,0,image.height);
+      bg.addColorStop(0,'#0a0a1f');bg.addColorStop(.30,'#1a1040');bg.addColorStop(1,'#2d1b4e');
+      ctx.fillStyle=bg;ctx.fillRect(0,0,width,image.height);
+      function panel({x,y,w,h,fill,stroke}){
+        ctx.beginPath();roundRectPath(ctx,x,y,w,h,20);ctx.closePath();ctx.fillStyle=fill;ctx.fill();
+        if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=2;ctx.stroke();}
+      }
+      panel({x:26,y:23,w:width-52,h:image.height-46,fill:'#ffffff05',stroke:'#554477'});
+      for(const tile of panels)panel(tile);
+      if(data.flightCrop){
+        const shot=data.flightCrop;
+        const shotW=Math.min(total,Math.round(artHeight*shot.width/shot.height));
+        const shotX=(width-shotW)/2;
+        ctx.save();ctx.beginPath();roundRectPath(ctx,shotX,artTop,shotW,artHeight,20);ctx.closePath();ctx.clip();
+        ctx.drawImage(shot,shotX,artTop,shotW,artHeight);ctx.restore();
+        ctx.beginPath();roundRectPath(ctx,shotX,artTop,shotW,artHeight,20);ctx.closePath();
+        ctx.strokeStyle='#836064';ctx.lineWidth=2;ctx.stroke();
+      }
+      ctx.textAlign='center';ctx.textBaseline='top';
+      for(const item of textItems){ctx.font=font(item.size,item.bold);ctx.fillStyle=item.color;ctx.fillText(item.value,item.x,item.y);}
+      return image;
+    }
+    let imageGeneration=0, resultImage=null;
+    let resultShareInProgress=false;
+    function clearMaronImage(){
+      imageGeneration++;
+      if(resultImage?.url)URL.revokeObjectURL(resultImage.url);
+      resultImage=null;resultShareInProgress=false;
+      $('result-image-panel').open=false;$('result-image-panel').hidden=true;
+      $('result-image-save').hidden=true;$('result-image-save').removeAttribute('href');$('result-image-compose').removeAttribute('href');
+    }
+    function prepareMaronImage(){
+      clearMaronImage();
+      if(!gameState.finalized)return;
+      const textOf=id=>$(id).textContent;
+      const data={flightCrop:maronFlightCrop,game:t('gameTitle'),outcome:textOf('result-title'),reachedLabel:t('reached'),reached:textOf('result-wave-text'),
+        score:textOf('result-score-text'),best:textOf('result-best-update'),
+        exclusion:gameState.isRetired?t('retiredExcluded'):gameState.auditMode?t('auditExcluded'):'',
+        stats:[...document.querySelectorAll('#screen-result .stat-item')].map(item=>[
+          item.querySelector('.stat-label').textContent,item.querySelector('.stat-value').textContent])};
+      const labels=shotCopy[window.gameI18n.language]??shotCopy.en;
+      $('result-image-summary').textContent=labels[0];$('result-image-save').textContent=labels[0];
+      $('result-image-compose').textContent=labels[1];$('result-image-status').textContent=labels[2];
+      const token=imageGeneration,full=getResultShareText(),text=full.slice(0,-GAME_URL.length-1),intent=new URL('https://x.com/intent/post');
+      intent.searchParams.set('text',full);$('result-image-compose').href=intent.href;
+      resultImage={token,full,text,url:'',file:null,ready:false,failed:false};
+      function failed(){if(token===imageGeneration){resultImage.failed=true;$('result-image-status').textContent=labels[4];}}
+      const paint=()=>{
+        if(token!==imageGeneration)return;
+        try{drawMaronResult(data).toBlob(blob=>{
+          if(token!==imageGeneration)return;
+          if(!blob){failed();return;}
+          try{
+            resultImage.url=URL.createObjectURL(blob);$('result-image-save').href=resultImage.url;$('result-image-save').hidden=false;
+            try{resultImage.file=new File([blob],'maron-hikou-result.png',{type:'image/png'});}catch(_){}
+            resultImage.ready=true;$('result-image-status').textContent=labels[3];
+          }catch(_){failed();}
+        },'image/png');}catch(_){failed();}
+      };
+      if(document.fonts?.status==='loading')document.fonts.ready.then(paint,paint);else paint();
+    }
+    function shareMaronImage(){
+      const image=resultImage;
+      if(!image||resultShareInProgress)return;
+      function panel(){$('result-image-panel').hidden=false;$('result-image-panel').open=true;}
+      function manual(){panel();if(image.ready)$('result-image-save').click();shareText(image.full);}
+      if(!image.ready){if(image.failed)manual();else panel();return;}
+      const payload={files:[image.file],text:image.text,url:GAME_URL};
+      let compatible=false;
+      try{compatible=!!image.file&&typeof navigator.share==='function'&&navigator.canShare?.(payload)===true;}catch(_){}
+      if(!compatible){manual();return;}
+      resultShareInProgress=true;
+      const done=error=>{
+        if(image.token!==imageGeneration)return;
+        resultShareInProgress=false;
+        if(error&&error.name!=='AbortError')panel();
+      };
+      try{Promise.resolve(navigator.share(payload)).then(()=>done(),done);}catch(error){done(error);}
     }
 
     // ===== ユーティリティ =====
@@ -3622,6 +3845,7 @@ button.common-x-share { background:#000 !important; color:#fff !important; borde
       }
 
       // バッファサイズ(DPR対応)
+      maronVisibleFrame=null;  // resizing clears the backing canvas
       canvas.width  = Math.round(wrapW  * dpr);
       canvas.height = Math.round(canvasH * dpr);
 
@@ -3696,12 +3920,12 @@ button.common-x-share { background:#000 !important; color:#fff !important; borde
     $('btn-start').onclick=beginRun;$('btn-retry').onclick=beginRun;
     $('player-name-input').addEventListener('input',()=>{$('name-error').textContent='';saveName()});$('player-name-input').addEventListener('keydown',event=>{if(event.key==='Enter'&&!event.isComposing&&event.keyCode!==229){event.preventDefault();beginRun()}});
     $('btn-rules').onclick=()=>{$('rules-modal').classList.add('open');playSound('select')};$('btn-rules-close').onclick=()=>{$('rules-modal').classList.remove('open');playSound('cancel')};$('rules-modal').onclick=event=>{if(event.target===$('rules-modal'))$('rules-modal').classList.remove('open')};
-    $('btn-share-home').onclick=()=>shareText(getIntroShareText());$('btn-share-result').onclick=()=>shareText(getResultShareText());
-    $('btn-retire').onclick=()=>{if(!gameState.finalized){$('retire-modal').classList.add('open');playSound('select')}};$('btn-retire-cancel').onclick=()=>{$('retire-modal').classList.remove('open');playSound('cancel')};$('btn-retire-ok').onclick=()=>{$('retire-modal').classList.remove('open');if(gameState.finalized)return;if(animFrameId){cancelAnimationFrame(animFrameId);animFrameId=null}gameState.isRetired=true;showResultScreen()};$('retire-modal').onclick=event=>{if(event.target===$('retire-modal'))$('retire-modal').classList.remove('open')};
+    $('btn-share-home').onclick=()=>shareText(getIntroShareText());$('btn-share-result').onclick=shareMaronImage;
+    $('btn-retire').onclick=()=>{if(!gameState.finalized){$('retire-modal').classList.add('open');playSound('select')}};$('btn-retire-cancel').onclick=()=>{$('retire-modal').classList.remove('open');playSound('cancel')};$('btn-retire-ok').onclick=()=>{$('retire-modal').classList.remove('open');if(gameState.finalized)return;if(animFrameId){cancelAnimationFrame(animFrameId);animFrameId=null}gameState.isRetired=true;finalizeMaronFlightFrame();showResultScreen()};$('retire-modal').onclick=event=>{if(event.target===$('retire-modal'))$('retire-modal').classList.remove('open')};
     const gameCanvas=$('game-canvas');gameCanvas.addEventListener('pointerdown',event=>{unlockAudio();onPointerDown(event)},{passive:false});gameCanvas.addEventListener('pointermove',onPointerMove,{passive:false});gameCanvas.addEventListener('pointerup',onPointerUp,{passive:false});gameCanvas.addEventListener('pointercancel',onPointerUp,{passive:false});
     $('btn-home').onclick=()=>{rankingGeneration++;try{localStorage.removeItem(RESULT_KEY)}catch{}showScreen('home')};$('retrySendBtn').onclick=()=>scoreQueue.drain();$('pendingRetryBtn').onclick=()=>scoreQueue.drain();$('retryRankingBtn').onclick=()=>fetchRanking();
     $('soundToggle').onclick=()=>{soundEnabled=!soundEnabled;saveSound();if(!soundEnabled)stopAudio();else unlockAudio()};$('soundVolume').oninput=()=>{soundVolume=Number($('soundVolume').value);stopAudio();saveSound();unlockAudio()};
-    document.addEventListener('visibilitychange',()=>{if(document.hidden){stopAudio();try{audioContext?.suspend()?.catch(()=>{})}catch{}}lastTimestamp=0});addEventListener('pagehide',stopAudio);addEventListener('online',()=>scoreQueue.drain());addEventListener('gamelanguagechange',()=>{renderSound();_hudCache={};updateHUD();if($('screen-result').classList.contains('active'))renderResult()});
+    document.addEventListener('visibilitychange',()=>{if(document.hidden){stopAudio();try{audioContext?.suspend()?.catch(()=>{})}catch{}}lastTimestamp=0});addEventListener('pagehide',stopAudio);addEventListener('online',()=>scoreQueue.drain());window.addEventListener('gamelanguagechange',()=>{renderSound();_hudCache={};updateHUD();if($('screen-result').classList.contains('active')){renderResult();prepareMaronImage()}});
     try{$('player-name-input').value=localStorage.getItem(PLAYER_NAME_KEY)||''}catch{}renderSound();renderPending();if(!restoreResult())showScreen('home');scoreQueue.drain();
 
   </script>
