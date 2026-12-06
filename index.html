@@ -3495,6 +3495,7 @@ button.common-x-share { background:#000 !important; color:#fff !important; borde
         animFrameId = null;
       }
       gameState.isCleared = cleared;
+      finalizeMaronFlightFrame();
       showResultScreen();
     }
 
@@ -3543,8 +3544,6 @@ button.common-x-share { background:#000 !important; color:#fff !important; borde
     function renderSubmission(){const key=gameState.isRetired?'retiredExcluded':gameState.auditMode?'auditExcluded':({guest:'guestResult',pending:'scorePending',sending:'rankingSending',submitted:'rankingSent',failed:'rankingSendFailed',rejected:'rankingSendFailed'}[gameState.submitStatus]||'rankingSendFailed');document.getElementById('submit-status').textContent=t(gameState.storageFailed?'storageFailed':key);const retry=document.getElementById('retrySendBtn');retry.hidden=!(gameState.play&&!gameState.isRetired&&!gameState.auditMode&&['pending','failed'].includes(gameState.submitStatus));retry.disabled=gameState.submitStatus==='sending'}
     function showResultScreen() {
       if(!gameState.finalized){
-        if(maronVisibleFrame) captureMaronFlightFrame(maronVisibleFrame);
-        maronVisibleFrame=null;
         gameState.finalized=true;gameState.submitStatus=gameState.isRetired||gameState.auditMode?'excluded':gameState.play?'pending':gameState.playerName?'failed':'guest';gameState.bestUpdated=false;
         if(!gameState.isRetired&&!gameState.auditMode){try{const best=parseInt(localStorage.getItem(BEST_SCORE_KEY)||'0',10)||0,score=buildRankingScore();if(score>best){localStorage.setItem(BEST_SCORE_KEY,String(score));gameState.bestUpdated=best>0}}catch{}}
         saveResult();if(gameState.play&&!gameState.isRetired&&!gameState.auditMode){try{scoreQueue.enqueue(gameState.play,buildRankingScore(),gameState);scoreQueue.drain()}catch{gameState.submitStatus='failed';saveResult()}}
@@ -3581,11 +3580,11 @@ button.common-x-share { background:#000 !important; color:#fff !important; borde
     /**
      * 結果シェア文 (§29)
      */
-    function getResultShareText(showUrl=true) {
-      return [t('gameTitle'),$('result-title').textContent,
+    function getResultShareText() {
+      return [t('gameTitle'),t(gameState.isCleared?'clearTitle':gameState.isRetired?'retiredTitle':'gameOver'),
         t('shareResult',{progress:progressToLabel(gameState.isCleared?31:gameState.wave),
           score:formatScore(gameState.score),level:gameState.level}),
-        '#マロン飛行 #ゲーム制作', ...(showUrl?[GAME_URL]:[])].join('\n');
+        '#マロン飛行 #ゲーム制作', GAME_URL].join('\n');
     }
 
     const shotCopy = {
@@ -3626,6 +3625,10 @@ button.common-x-share { background:#000 !important; color:#fff !important; borde
         captureMaronFlightFrame(maronVisibleFrame);
         maronLastSample=gameTime;
       }
+    }
+    function finalizeMaronFlightFrame(){
+      if(maronVisibleFrame)captureMaronFlightFrame(maronVisibleFrame);
+      maronVisibleFrame=null;
     }
     function captureMaronFlightFrame({canvas,x,y,w,h}){
       try{
@@ -3750,7 +3753,7 @@ button.common-x-share { background:#000 !important; color:#fff !important; borde
       const labels=shotCopy[window.gameI18n.language]??shotCopy.en;
       $('result-image-summary').textContent=labels[0];$('result-image-save').textContent=labels[0];
       $('result-image-compose').textContent=labels[1];$('result-image-status').textContent=labels[2];
-      const token=imageGeneration,full=getResultShareText(),text=getResultShareText(false),intent=new URL('https://x.com/intent/post');
+      const token=imageGeneration,full=getResultShareText(),text=full.slice(0,-GAME_URL.length-1),intent=new URL('https://x.com/intent/post');
       intent.searchParams.set('text',full);$('result-image-compose').href=intent.href;
       resultImage={token,full,text,url:'',file:null,ready:false,failed:false};
       function failed(){if(token===imageGeneration){resultImage.failed=true;$('result-image-status').textContent=labels[4];}}
@@ -3918,7 +3921,7 @@ button.common-x-share { background:#000 !important; color:#fff !important; borde
     $('player-name-input').addEventListener('input',()=>{$('name-error').textContent='';saveName()});$('player-name-input').addEventListener('keydown',event=>{if(event.key==='Enter'&&!event.isComposing&&event.keyCode!==229){event.preventDefault();beginRun()}});
     $('btn-rules').onclick=()=>{$('rules-modal').classList.add('open');playSound('select')};$('btn-rules-close').onclick=()=>{$('rules-modal').classList.remove('open');playSound('cancel')};$('rules-modal').onclick=event=>{if(event.target===$('rules-modal'))$('rules-modal').classList.remove('open')};
     $('btn-share-home').onclick=()=>shareText(getIntroShareText());$('btn-share-result').onclick=shareMaronImage;
-    $('btn-retire').onclick=()=>{if(!gameState.finalized){$('retire-modal').classList.add('open');playSound('select')}};$('btn-retire-cancel').onclick=()=>{$('retire-modal').classList.remove('open');playSound('cancel')};$('btn-retire-ok').onclick=()=>{$('retire-modal').classList.remove('open');if(gameState.finalized)return;if(animFrameId){cancelAnimationFrame(animFrameId);animFrameId=null}gameState.isRetired=true;showResultScreen()};$('retire-modal').onclick=event=>{if(event.target===$('retire-modal'))$('retire-modal').classList.remove('open')};
+    $('btn-retire').onclick=()=>{if(!gameState.finalized){$('retire-modal').classList.add('open');playSound('select')}};$('btn-retire-cancel').onclick=()=>{$('retire-modal').classList.remove('open');playSound('cancel')};$('btn-retire-ok').onclick=()=>{$('retire-modal').classList.remove('open');if(gameState.finalized)return;if(animFrameId){cancelAnimationFrame(animFrameId);animFrameId=null}gameState.isRetired=true;finalizeMaronFlightFrame();showResultScreen()};$('retire-modal').onclick=event=>{if(event.target===$('retire-modal'))$('retire-modal').classList.remove('open')};
     const gameCanvas=$('game-canvas');gameCanvas.addEventListener('pointerdown',event=>{unlockAudio();onPointerDown(event)},{passive:false});gameCanvas.addEventListener('pointermove',onPointerMove,{passive:false});gameCanvas.addEventListener('pointerup',onPointerUp,{passive:false});gameCanvas.addEventListener('pointercancel',onPointerUp,{passive:false});
     $('btn-home').onclick=()=>{rankingGeneration++;try{localStorage.removeItem(RESULT_KEY)}catch{}showScreen('home')};$('retrySendBtn').onclick=()=>scoreQueue.drain();$('pendingRetryBtn').onclick=()=>scoreQueue.drain();$('retryRankingBtn').onclick=()=>fetchRanking();
     $('soundToggle').onclick=()=>{soundEnabled=!soundEnabled;saveSound();if(!soundEnabled)stopAudio();else unlockAudio()};$('soundVolume').oninput=()=>{soundVolume=Number($('soundVolume').value);stopAudio();saveSound();unlockAudio()};
