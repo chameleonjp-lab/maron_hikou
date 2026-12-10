@@ -26,6 +26,8 @@ jobs:
       - run: npm install --no-save --package-lock=false --ignore-scripts playwright@1.62.1
       - run: node scripts/play-start-recovery-browser.cjs
       - run: BROWSER_ENGINE=webkit node scripts/play-start-recovery-browser.cjs
+      - run: node scripts/play-start-ui-browser.cjs
+      - run: BROWSER_ENGINE=webkit node scripts/play-start-ui-browser.cjs
       - run: node scripts/browser-smoke.cjs
       - run: BROWSER=webkit node scripts/browser-smoke.cjs
       - run: node scripts/share-visual.cjs
