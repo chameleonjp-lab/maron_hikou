@@ -101,6 +101,12 @@ async function main() {
     const [row] = await until(() => backup(first), rows => rows.length === 1);
     assert.match(row.id, /^[a-f0-9-]{36}$/);
     assert.equal(row.startedAt, startTime);
+    await first.click('#btn-retire');
+    await first.locator('#btn-retire-cancel').waitFor({ state: 'visible' });
+    await first.setViewportSize({ width: 700, height: 402 });
+    await first.click('#btn-retire-cancel');
+    await first.locator('#retire-modal').waitFor({ state: 'hidden' });
+    assert.deepEqual(await backup(first), [row], 'resuming the same flight must not add a start');
     assert.equal(attempts.length, 0);
     await first.close();
 
