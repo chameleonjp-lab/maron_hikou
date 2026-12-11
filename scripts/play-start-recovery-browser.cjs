@@ -26,13 +26,15 @@ async function main(){
    window.calls=[];window.confirmed=[];window.loads=0;window.events={timers:0};window.backupRetryCallbacks=[];
    window.handoff=createFixture({
     get localStorage(){if(window.denied)throw new DOMException('fixture denies storage','SecurityError');return window.localStorage;},
-    indexedDB:window.noBackupAPI?undefined:{open(...args){
+    get indexedDB(){
+      if(window.deniedBackupProperty)throw new DOMException("fixture denies access to the backup API","SecurityError");
+      return window.noBackupAPI?undefined:{open(...args){
       if(args[0]===${JSON.stringify(dbName)}&&window.failBackupScan>0){
         window.backupReadRefusals=(window.backupReadRefusals||0)+1;
         throw new DOMException("fixture temporarily blocks a backup read","InvalidStateError");
       }
       return indexedDB.open(...args);
-    }},crypto,navigator:{locks:window.navigator.locks,get onLine(){return !window.offline;}},document,
+    }};},crypto,navigator:{locks:window.navigator.locks,get onLine(){return !window.offline;}},document,
     addEventListener:window.addEventListener.bind(window),dispatchEvent:window.dispatchEvent.bind(window),
     clearTimeout(){},setTimeout(fn,ms){
       window.events.timers++;
@@ -81,6 +83,7 @@ async function main(){
    window.flaky=p.has('flaky');
    window.pauseImport=p.has('pauseImport');
    window.noBackupAPI=p.has('noBackupAPI');
+   window.deniedBackupProperty=p.has('deniedBackupProperty');
    window.captureReadTimers=p.has('failBackupScan');
    window.failBackupScan=window.captureReadTimers?1:0;
    window.blockProbe=p.has('blockProbe');
@@ -107,6 +110,32 @@ async function main(){
     [{slug:'maron_hikou',options:{id:localOnlyID,mode:'default',startedAt:begin}}]);
   assert.equal(await localOnly.evaluate(id=>localStorage.getItem('maron_hikou:play-start-handoff:v1:'+id),localOnlyID),null);
   await localOnly.close();
+
+  const deniedKeyID='93f1e99b-1546-4a6f-8870-001123456791';
+  const deniedKey='maron_hikou:play-start-handoff:v1:'+deniedKeyID;
+  const propertySource=await open('denied&offline');
+  await propertySource.evaluate(async({id,key,begin})=>{
+    handoff.record(id);await handoff.flush();
+    localStorage.setItem(key,JSON.stringify({startedAt:begin+2000,legacyAttempted:false}));
+  },{id:deniedKeyID,key:deniedKey,begin});
+  const propertyDenied=await open('deniedBackupProperty&failBackupScan');
+  assert.deepEqual(await propertyDenied.evaluate(()=>({loads,calls,delays:backupRetryCallbacks.map(t=>t.ms)})),
+    {loads:0,calls:[],delays:[15_000]},'a throwing storage property is not the same as an absent API');
+  await propertyDenied.evaluate(()=>{
+    const timer=backupRetryCallbacks.shift();window.clock+=timer.ms;
+    window.failBackupScan=0;window.deniedBackupProperty=false;void timer.fn();
+  });
+  await propertyDenied.evaluate(()=>handoff.flush());
+  assert.deepEqual(await propertyDenied.evaluate(()=>calls),[]);
+  assert.equal(await propertyDenied.evaluate(key=>JSON.parse(localStorage.getItem(key)).startedAt,deniedKey),begin+2000);
+  await propertySource.evaluate(key=>localStorage.removeItem(key),deniedKey);
+  await propertySource.close();await propertyDenied.close();
+  const propertyRecovery=await open('denied&modern',false);
+  await propertyRecovery.waitForFunction(()=>typeof window.finishSharedSave==='function');
+  await propertyRecovery.evaluate(async()=>{finishSharedSave(true);await handoff.flush();});
+  assert.deepEqual(await propertyRecovery.evaluate(()=>confirmed),
+    [{slug:'maron_hikou',options:{id:deniedKeyID,mode:'default',startedAt:begin}}]);
+  await propertyRecovery.close();
 
   const readId='93f1e99b-1546-4a6f-8870-001123456797';
   const beforeRead=await open('denied&offline');
