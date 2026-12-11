@@ -1766,11 +1766,12 @@ button.common-x-share { background:#000 !important; color:#fff !important; borde
   const storeName = 'receipts';
 
   function createPlayStartBackup(host) {
-    let factory;
-    try { factory=host.indexedDB; } catch { return undefined; }
-    if(!factory)return undefined;
+    try { if (!host.indexedDB) return undefined; }
+    catch { /* An inaccessible API can still have a previously saved receipt. */ }
     function open(create){
       return new Promise((resolve,reject)=>{
+        const factory=host.indexedDB;
+        if(!factory)throw Error('start backup unavailable');
         const request=factory.open(name);
         let missing=false,blocked=false;
         request.onupgradeneeded=()=>{
