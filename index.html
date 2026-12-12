@@ -1755,8 +1755,8 @@ button.common-x-share { background:#000 !important; color:#fff !important; borde
 
   const slug = "maron_hikou";
   const keyPrefix = "maron_hikou:play-start-handoff:v1:";
-  const sharedURL = "https://chameleonjp-lab.github.io/chameleonjp_lab/play-start.js";
-  const official = "https://chameleonjp-lab.github.io/maron_hikou/";
+  const sharedURL = (globalThis.location?.origin === "https://chameleonjp.com" ? "https://chameleonjp.com/chameleonjp_lab/play-start.js" : "https://chameleonjp-lab.github.io/chameleonjp_lab/play-start.js");
+  const officialPath = "/maron_hikou/";
   const pattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
   const {createPlayStartBackup,hasPendingPlayStartJournal}=(()=>{
@@ -1890,7 +1890,7 @@ button.common-x-share { background:#000 !important; color:#fff !important; borde
 
   function createPlayStartHandoff(win, {
     enabled = typeof win?.location?.pathname === "string" &&
-      win.location.origin + win.location.pathname.replace(/index\.html$/, "") === official,
+      (win.location.origin === "https://chameleonjp-lab.github.io" || win.location.origin === "https://chameleonjp.com") && win.location.pathname.replace(/index\.html$/, "") === officialPath,
     now = Date.now,
     load = attempt => import(/* @vite-ignore */ sharedURL + "?handoff=maron_hikou-v1-" + attempt),
   } = {}) {
@@ -4379,5 +4379,12 @@ button.common-x-share { background:#000 !important; color:#fff !important; borde
     try{$('player-name-input').value=localStorage.getItem(PLAYER_NAME_KEY)||''}catch{}renderSound();renderPending();if(!restoreResult())showScreen('home');scoreQueue.drain();
 
   </script>
+<script>
+if (globalThis.location?.origin === "https://chameleonjp.com") {
+  for (const link of document.querySelectorAll('a[href^="https://chameleonjp-lab.github.io/chameleonjp_lab/ranking.html"]')) {
+    link.href = location.origin + link.pathname + link.search + link.hash;
+  }
+}
+</script>
 </body>
 </html>
