@@ -69,3 +69,73 @@ test('legacy storage warning clears only after reading the matching durable rece
   const blocked=ownerSession(s);assert.equal(blocked.restore(),true);
   assert.equal(blocked.gameState.storageFailed,true);assert.notEqual(blocked.gameState.submitStatus,'submitted');
 });
+
+for(const other of ['accepted','different score','no receipt'])test('lost response after same-run reload: '+other,async()=>{
+  const s=sharedStore(),a=ownerSession(s);
+  assert.equal(a.restore(),true);
+  const ui={};a.document.getElementById=id=>ui[id]??={classList:{contains:()=>false}};
+  a.t=k=>k;
+  vm.runInContext(html.match(/    function renderSubmission[^\n]+/)[0],a);
+  let unlock,calls=0;
+  const gate=new Promise(resolve=>{unlock=resolve});
+  a.supabaseRpc=async()=>{calls++;await gate;throw Error('ACK lost')};
+  a.queue.enqueue(play,310000042);
+  const pending=a.queue.drain();
+  assert.equal(ui['submit-status'].textContent,'rankingSending');
+  const before=s.m.get(key),receipt=a.queue.prefix+play.id;
+  if(other!=='no receipt'){
+    if(other==='different score'){
+      const row=JSON.parse(s.m.get(receipt));row.payload.p_score--;
+      s.m.set(receipt,JSON.stringify(row));
+    }
+    const b=ownerSession(s);assert.equal(b.restore(),true);
+    await b.queue.drain();
+    assert.equal(JSON.parse(s.m.get(receipt)).state,other==='accepted'?'submitted':'sending');
+    assert.equal(b.gameState.submitStatus==='submitted',other==='accepted');
+    assert.equal(b.gameState.storageFailed,other!=='accepted');
+  }
+  const committed=s.m.get(receipt);
+  unlock();await pending;
+  assert.equal(calls,1);
+  assert.equal(s.m.get(key),before);
+  assert.equal(ui['submit-status'].textContent,other==='accepted'?'rankingSent':'rankingSendFailed');
+  if(other==='no receipt'){
+    assert.equal(JSON.parse(s.m.get(receipt)).state,'pending');
+    assert.equal(ui.retrySendBtn.hidden,false);
+  }else{
+    assert.equal(s.m.get(receipt),committed);
+    await a.queue.drain();assert.equal(calls,1);
+    const reopened=ownerSession(s);assert.equal(reopened.restore(),true);
+    assert.equal(reopened.gameState.submitStatus==='submitted',other==='accepted');
+  }
+});
+
+for(const ordering of ['prefetched','read denied then recovered','fresh'])test('defer contradictory run only: '+ordering,async()=>{
+  const s=sharedStore(),seed=ownerSession(s);
+  const other={...play,id:'22345678-1234-4234-8234-123456789012'};
+  seed.queue.enqueue(play,310000041);
+  seed.queue.enqueue(other,310000042);
+  const row=seed.queue.prefix+play.id,before=s.m.get(row),snapshot=s.m.get(key);
+  const c=ownerSession(s),calls=[],rpc=c.supabaseRpc;
+  c.supabaseRpc=(method,args)=>{calls.push(args.p_submission_id);return rpc(method,args)};
+  if(ordering==='prefetched')c.queue.list();
+  const read=s.getItem.bind(s);
+  if(ordering==='read denied then recovered')s.getItem=k=>{if(k===row)throw Error('blocked');return read(k)};
+  assert.equal(c.restore(),true);
+  s.getItem=read;
+  await c.queue.drain();await c.queue.drain();
+  assert.deepEqual(calls,[other.id]);
+  assert.equal(s.m.get(row),before);assert.equal(s.m.get(key),snapshot);
+  assert.equal(c.gameState.storageFailed,true);
+  assert.notEqual(c.gameState.submitStatus,'submitted');
+  assert.equal(JSON.parse(s.m.get(c.queue.prefix+other.id)).state,'submitted');
+});
+
+test('an embedded legacy sent status cannot overrule a contradictory local receipt',()=>{
+  const s=sharedStore();
+  s.m.set(key,JSON.stringify({...base,submitStatus:'submitted'}));
+  const a=ownerSession(s);a.queue.enqueue(play,310000041);
+  const b=ownerSession(s);assert.equal(b.restore(),true);
+  assert.notEqual(b.gameState.submitStatus,'submitted');
+  assert.equal(b.gameState.storageFailed,true);
+});
