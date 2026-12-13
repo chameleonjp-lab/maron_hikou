@@ -101,7 +101,20 @@
       })().finally(() => { operation=null; });
       return operation;
     }
-    return {capture,enqueue,list,drain,prefix};
+    // A result snapshot is shared across tabs. Read its own durable outbox
+    // entry, including completed tombstones (which list() intentionally hides).
+    function savedStatus(play, score) {
+      if (!UUID.test(play?.id || '') || conflicts.has(play.id)) return null;
+      try {
+        const item = JSON.parse(storage.getItem(prefix + play.id));
+        if (!valid(item) || item.id !== play.id || !same(item.payload, {
+          p_submission_id:play.id, p_display_name:play.name, p_game_slug:gameSlug,
+          p_score:score, p_client_version:play.clientVersion
+        })) return null;
+        return item.state === 'sending' ? 'pending' : item.state;
+      } catch { return null; }
+    }
+    return {capture,enqueue,list,drain,prefix,savedStatus};
   }
   const api={createScoreQueue};
   if (typeof module === 'object' && module.exports) module.exports=api;
