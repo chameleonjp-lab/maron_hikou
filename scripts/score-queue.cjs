@@ -6,7 +6,7 @@
     if (!['asc','desc'].includes(scoreOrder)) throw new Error('Invalid score order');
     const int4 = value => Number.isInteger(value) && value >= -2147483648 && value <= 2147483647;
     const prefix = gameSlug + ':score-pending:v1:';
-    const memory = new Map(), conflicts = new Set();
+    const memory = new Map(), conflicts = new Set(), restored = new Map();
     let operation = null;
     const same = (a,b) => ['p_submission_id','p_display_name','p_game_slug','p_score','p_client_version'].every(k=>a?.[k]===b?.[k]);
     function valid(item) {
@@ -20,6 +20,8 @@
       if(raw===null)return;
       let item;try{item=JSON.parse(raw);}catch{conflicts.add(id);return;}
       if(!valid(item)||item.id!==id){conflicts.add(id);return;}
+      const expected=restored.get(id);
+      if(expected&&!matches(item,expected.play,expected.score)){conflicts.add(id);return;}
       const old=memory.get(id);
       if(old&&!same(old.payload,item.payload)){conflicts.add(id);return;}
       if(!old || item.state==='submitted' || (item.state==='rejected'&&old.state!=='submitted'))memory.set(id,item);
@@ -93,7 +95,13 @@
             notify(item, receipt);
           } catch (error) {
             list();
-            if(conflicts.has(item.id)||memory.get(item.id)?.state==='submitted')continue;
+            if(conflicts.has(item.id)){notify({...item,state:'conflict'});continue;}
+            // Another tab may already have committed this exact receipt while
+            // our request was in flight. Do not strand this tab in "sending".
+            const settled=memory.get(item.id);
+            if(settled?.state==='submitted'){
+              notify(same(settled.payload,item.payload)?settled:{...item,state:'conflict'});continue;
+            }
             item.state = ['PT409','PT422','22023','22001','22003'].includes(error?.code) ? 'rejected' : 'pending';
             const persisted=save(item);notify({...item,persisted});
           }
@@ -101,7 +109,30 @@
       })().finally(() => { operation=null; });
       return operation;
     }
-    return {capture,enqueue,list,drain,prefix};
+    // A result snapshot is shared across tabs. Read its own durable outbox
+    // entry, including completed tombstones (which list() intentionally hides).
+    function matches(item, play, score) {
+      return UUID.test(play?.id || '') && item?.id === play.id && same(item.payload, {
+        p_submission_id:play.id, p_display_name:play.name, p_game_slug:gameSlug,
+        p_score:score, p_client_version:play.clientVersion
+      });
+    }
+    function savedStatus(play, score) {
+      if (!UUID.test(play?.id || '')) return null;
+      if (conflicts.has(play.id)) return 'conflict';
+      // Startup may have scanned the queue before the result was restored.
+      // Keep this validated evidence even if a storage read fails temporarily.
+      restored.set(play.id,{play:copy(play),score});
+      const cached=memory.get(play.id);
+      if(cached&&!matches(cached,play,score)){conflicts.add(play.id);return 'conflict';}
+      try {
+        const item = JSON.parse(storage.getItem(prefix + play.id));
+        if (!valid(item)) return null;
+        if (!matches(item, play, score)) { conflicts.add(play.id); return 'conflict'; }
+        return item.state === 'sending' ? 'pending' : item.state;
+      } catch { return null; }
+    }
+    return {capture,enqueue,list,drain,prefix,savedStatus,matches};
   }
   const api={createScoreQueue};
   if (typeof module === 'object' && module.exports) module.exports=api;

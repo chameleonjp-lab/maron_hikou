@@ -999,7 +999,7 @@ button.common-x-share { background:#000 !important; color:#fff !important; borde
     if (!['asc','desc'].includes(scoreOrder)) throw new Error('Invalid score order');
     const int4 = value => Number.isInteger(value) && value >= -2147483648 && value <= 2147483647;
     const prefix = gameSlug + ':score-pending:v1:';
-    const memory = new Map(), conflicts = new Set();
+    const memory = new Map(), conflicts = new Set(), restored = new Map();
     let operation = null;
     const same = (a,b) => ['p_submission_id','p_display_name','p_game_slug','p_score','p_client_version'].every(k=>a?.[k]===b?.[k]);
     function valid(item) {
@@ -1013,6 +1013,8 @@ button.common-x-share { background:#000 !important; color:#fff !important; borde
       if(raw===null)return;
       let item;try{item=JSON.parse(raw);}catch{conflicts.add(id);return;}
       if(!valid(item)||item.id!==id){conflicts.add(id);return;}
+      const expected=restored.get(id);
+      if(expected&&!matches(item,expected.play,expected.score)){conflicts.add(id);return;}
       const old=memory.get(id);
       if(old&&!same(old.payload,item.payload)){conflicts.add(id);return;}
       if(!old || item.state==='submitted' || (item.state==='rejected'&&old.state!=='submitted'))memory.set(id,item);
@@ -1086,7 +1088,13 @@ button.common-x-share { background:#000 !important; color:#fff !important; borde
             notify(item, receipt);
           } catch (error) {
             list();
-            if(conflicts.has(item.id)||memory.get(item.id)?.state==='submitted')continue;
+            if(conflicts.has(item.id)){notify({...item,state:'conflict'});continue;}
+            // Another tab may already have committed this exact receipt while
+            // our request was in flight. Do not strand this tab in "sending".
+            const settled=memory.get(item.id);
+            if(settled?.state==='submitted'){
+              notify(same(settled.payload,item.payload)?settled:{...item,state:'conflict'});continue;
+            }
             item.state = ['PT409','PT422','22023','22001','22003'].includes(error?.code) ? 'rejected' : 'pending';
             const persisted=save(item);notify({...item,persisted});
           }
@@ -1094,7 +1102,30 @@ button.common-x-share { background:#000 !important; color:#fff !important; borde
       })().finally(() => { operation=null; });
       return operation;
     }
-    return {capture,enqueue,list,drain,prefix};
+    // A result snapshot is shared across tabs. Read its own durable outbox
+    // entry, including completed tombstones (which list() intentionally hides).
+    function matches(item, play, score) {
+      return UUID.test(play?.id || '') && item?.id === play.id && same(item.payload, {
+        p_submission_id:play.id, p_display_name:play.name, p_game_slug:gameSlug,
+        p_score:score, p_client_version:play.clientVersion
+      });
+    }
+    function savedStatus(play, score) {
+      if (!UUID.test(play?.id || '')) return null;
+      if (conflicts.has(play.id)) return 'conflict';
+      // Startup may have scanned the queue before the result was restored.
+      // Keep this validated evidence even if a storage read fails temporarily.
+      restored.set(play.id,{play:copy(play),score});
+      const cached=memory.get(play.id);
+      if(cached&&!matches(cached,play,score)){conflicts.add(play.id);return 'conflict';}
+      try {
+        const item = JSON.parse(storage.getItem(prefix + play.id));
+        if (!valid(item)) return null;
+        if (!matches(item, play, score)) { conflicts.add(play.id); return 'conflict'; }
+        return item.state === 'sending' ? 'pending' : item.state;
+      } catch { return null; }
+    }
+    return {capture,enqueue,list,drain,prefix,savedStatus,matches};
   }
   const api={createScoreQueue};
   if (typeof module === 'object' && module.exports) module.exports=api;
@@ -4048,18 +4079,21 @@ button.common-x-share { background:#000 !important; color:#fff !important; borde
     let rankingGeneration=0,rankingRows=[],rankingReadState='idle';
     let scoreStorage=null;try{scoreStorage=localStorage}catch{}
     const scoreQueue=CommonScoreQueue.createScoreQueue({gameSlug:GAME_SLUG,scoreOrder:'desc',storage:scoreStorage,send:payload=>supabaseRpc('submit_score_once_shared_v1',payload),onChange(item){
-      if(gameState.play?.id===item.id&&gameState.finalized){if(typeof item.persisted==='boolean')gameState.storageFailed=!item.persisted;gameState.submitStatus=item.state==='pending'&&gameState.submitStatus==='sending'?'failed':item.state;saveResult();renderSubmission();if(item.state==='submitted'&&document.getElementById('screen-result').classList.contains('active'))fetchRanking()}
+      if(gameState.play?.id===item.id&&gameState.finalized&&!gameState.isRetired&&!gameState.auditMode&&
+         (item.payload?scoreQueue.matches(item,gameState.play,buildRankingScore()):item.state==='pending'&&item.persisted===false)){
+        if(typeof item.persisted==='boolean')gameState.storageFailed=!item.persisted;gameState.submitStatus=item.state==='pending'&&gameState.submitStatus==='sending'?'failed':item.state;renderSubmission();if(item.state==='submitted'&&document.getElementById('screen-result').classList.contains('active'))fetchRanking()}
       renderPending();
     }});
     function saveResult(){if(!gameState.finalized)return;try{localStorage.setItem(RESULT_KEY,JSON.stringify(gameState))}catch{gameState.storageFailed=true}}
-    function restoreResult(){let saved;try{saved=JSON.parse(localStorage.getItem(RESULT_KEY))}catch{return false}if(!saved||saved.finalized!==true||!Number.isInteger(saved.score)||saved.score<0||saved.score>9999999||!Number.isInteger(saved.wave)||saved.wave<1||saved.wave>30||!Number.isInteger(saved.level)||saved.level<1||saved.level>12||['kills','lootCount','escapedCount','lootLostCount'].some(key=>!Number.isInteger(saved[key])||saved[key]<0)||['auditMode','isRetired','isCleared'].some(key=>typeof saved[key]!=='boolean')||typeof saved.playerName!=='string')return false;if(saved.isCleared&&(saved.wave!==30||saved.isRetired))return false;if(saved.play!=null&&(!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(saved.play.id||'')||saved.play.name!==saved.playerName||typeof saved.play.clientVersion!=='string'))return false;gameState=saved;if(gameState.submitStatus==='sending')gameState.submitStatus='pending';renderResult();showScreen('result');fetchRanking();return true}
+    // Only a newly finalized run owns RESULT_KEY. An old tab may still finish its own score.
+    function restoreResult(){let saved;try{saved=JSON.parse(localStorage.getItem(RESULT_KEY))}catch{return false}if(!saved||saved.finalized!==true||!Number.isInteger(saved.score)||saved.score<0||saved.score>9999999||!Number.isInteger(saved.wave)||saved.wave<1||saved.wave>30||!Number.isInteger(saved.level)||saved.level<1||saved.level>12||['kills','lootCount','escapedCount','lootLostCount'].some(key=>!Number.isInteger(saved[key])||saved[key]<0)||['auditMode','isRetired','isCleared'].some(key=>typeof saved[key]!=='boolean')||typeof saved.playerName!=='string')return false;if(saved.isCleared&&(saved.wave!==30||saved.isRetired))return false;if(saved.play!=null&&(!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(saved.play.id||'')||saved.play.name!==saved.playerName||typeof saved.play.clientVersion!=='string'))return false;gameState=saved;if(saved.play&&!saved.isRetired&&!saved.auditMode){const status=scoreQueue.savedStatus(saved.play,buildRankingScore());if(status){gameState.submitStatus=status;gameState.storageFailed=status==='conflict'}else if(!['submitted','rejected'].includes(saved.submitStatus))gameState.storageFailed=true}if(gameState.submitStatus==='sending')gameState.submitStatus='pending';renderResult();showScreen('result');fetchRanking();return true}
     function renderPending(){const pending=scoreQueue.list().filter(item=>item.state!=='rejected'),button=document.getElementById('pendingRetryBtn');button.hidden=!pending.length;button.disabled=pending.some(item=>item.state==='sending')}
     function renderSubmission(){const key=gameState.isRetired?'retiredExcluded':gameState.auditMode?'auditExcluded':({guest:'guestResult',pending:'scorePending',sending:'rankingSending',submitted:'rankingSent',failed:'rankingSendFailed',rejected:'rankingSendFailed'}[gameState.submitStatus]||'rankingSendFailed');document.getElementById('submit-status').textContent=t(gameState.storageFailed?'storageFailed':key);const retry=document.getElementById('retrySendBtn');retry.hidden=!(gameState.play&&!gameState.isRetired&&!gameState.auditMode&&['pending','failed'].includes(gameState.submitStatus));retry.disabled=gameState.submitStatus==='sending'}
     function showResultScreen() {
       if(!gameState.finalized){
         gameState.finalized=true;gameState.submitStatus=gameState.isRetired||gameState.auditMode?'excluded':gameState.play?'pending':gameState.playerName?'failed':'guest';gameState.bestUpdated=false;
         if(!gameState.isRetired&&!gameState.auditMode){try{const best=parseInt(localStorage.getItem(BEST_SCORE_KEY)||'0',10)||0,score=buildRankingScore();if(score>best){localStorage.setItem(BEST_SCORE_KEY,String(score));gameState.bestUpdated=best>0}}catch{}}
-        saveResult();if(gameState.play&&!gameState.isRetired&&!gameState.auditMode){try{scoreQueue.enqueue(gameState.play,buildRankingScore(),gameState);scoreQueue.drain()}catch{gameState.submitStatus='failed';saveResult()}}
+        saveResult();if(gameState.play&&!gameState.isRetired&&!gameState.auditMode){try{scoreQueue.enqueue(gameState.play,buildRankingScore(),gameState);scoreQueue.drain()}catch{gameState.submitStatus='failed';gameState.storageFailed=true}}
         playSound(gameState.bestUpdated?'best':gameState.isCleared?'clear':'end');
       }
       renderResult();showScreen('result');fetchRanking();
