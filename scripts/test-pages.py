@@ -52,5 +52,41 @@ class PublicationBoundaryTests(unittest.TestCase):
         (self.root / 'index.html').write_text('<script>const key="sb_secret_test";</script>')
         with self.assertRaises(ValueError): self.build()
 
+    def assert_stage_failure_has_no_receipt(self, action):
+        real_copy = module.shutil.copyfile
+        def copyfile(src,dest):
+            result = real_copy(src,dest)
+            if src.name == 'index.html':
+                action(src,dest)
+            return result
+        with patch.object(module.shutil,'copyfile',side_effect=copyfile):
+            with self.assertRaises((ValueError,OSError)):
+                self.build()
+        self.assertFalse((module.OUT/'build-info.json').exists())
+        self.assertFalse((module.OUT/'.nojekyll').exists())
+    def test_staged_bytes_mismatch_prevents_receipt(self):
+        self.assert_stage_failure_has_no_receipt(lambda src,dest: dest.write_bytes(dest.read_bytes().replace(b'Test',b'Fail')))
+    def test_source_changes_after_copy_prevent_receipt(self):
+        self.assert_stage_failure_has_no_receipt(lambda src,dest: src.write_bytes(src.read_bytes().replace(b'Test',b'Fail')))
+    def test_missing_staged_file_prevents_receipt(self):
+        self.assert_stage_failure_has_no_receipt(lambda src,dest: dest.rename(dest.with_name('other.html')))
+    def test_staged_read_failure_prevents_receipt(self):
+        real_read = Path.read_bytes
+        def read_bytes(path):
+            if path == module.OUT/'index.html':
+                raise OSError('anonymous staged read failure')
+            return real_read(path)
+        with patch.object(Path,'read_bytes',read_bytes):
+            with self.assertRaises(OSError):
+                self.build()
+        self.assertFalse((module.OUT/'build-info.json').exists())
+        self.assertFalse((module.OUT/'.nojekyll').exists())
+    def test_receipt_hashes_staged_bytes(self):
+        import hashlib
+        self.build()
+        receipt = json.loads((module.OUT/'build-info.json').read_text())
+        self.assertEqual(receipt['commit'],'a'*40)
+        self.assertEqual(receipt['files'],{'index.html':hashlib.sha256((module.OUT/'index.html').read_bytes()).hexdigest()})
+
 if __name__ == '__main__':
     unittest.main()

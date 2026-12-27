@@ -79,9 +79,16 @@ def validate_and_stage():
         dest = OUT / name
         dest.parent.mkdir(parents=True,exist_ok=True)
         shutil.copyfile(ROOT / name,dest)
+    hashes = {}
+    for name in files:
+        source_bytes = (ROOT / name).read_bytes()
+        staged_bytes = (OUT / name).read_bytes()
+        if staged_bytes != source_bytes:
+            raise ValueError(f"staged file differs from source: {name}")
+        hashes[name] = hashlib.sha256(staged_bytes).hexdigest()
     (OUT / '.nojekyll').write_text('')
     sha = subprocess.check_output(['git','-c',f'safe.directory={ROOT}','rev-parse','HEAD'],cwd=ROOT,text=True).strip()
-    (OUT / 'build-info.json').write_text(json.dumps({'commit':sha,'files':{name:hashlib.sha256((ROOT/name).read_bytes()).hexdigest() for name in files}},indent=2)+'\n')
+    (OUT / 'build-info.json').write_text(json.dumps({'commit':sha,'files':hashes},indent=2)+'\n')
     print(f'Validated and staged {len(files)} runtime files at {sha}')
 
 if __name__ == '__main__':
